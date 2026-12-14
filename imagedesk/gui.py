@@ -56,6 +56,7 @@ class ImageDesk(tk.Tk):
         self.session = None; self.sort_active = False; self.busy = False; self.held_keys = set()
         self.event_queue = queue.Queue(); self.cancel = threading.Event()
         self.current_image = None; self.photo = None; self.resize_job = None; self.page = 'convert'
+        self.fullscreen_canvas = None
         self._style(); self._layout(); self._sync_format(); self._quality_changed(); self._mapping_refresh()
         self.show_page('convert'); self.update_source_info()
         self.protocol('WM_DELETE_WINDOW', self.close)
@@ -274,7 +275,8 @@ class ImageDesk(tk.Tk):
         ttk.Label(left,textvariable=self.preview_hint,style='PanelMuted.TLabel',wraplength=650).pack(anchor='w',pady=(6,0))
         actions=ttk.Frame(left,style='Panel.TFrame'); actions.pack(fill='x',pady=(6,0))
         ttk.Button(actions,text='Skip  [Space]',command=self.skip).pack(side='left'); ttk.Button(actions,text='Undo  [Backspace]',command=self.undo).pack(side='left',padx=6)
-        self.pause_button=ttk.Button(actions,text='Pause hotkeys',command=self.pause); self.pause_button.pack(side='right')
+        self.fullscreen_button=ttk.Button(actions,text='Full screen',command=self.enter_fullscreen,style='Accent.TButton'); self.fullscreen_button.pack(side='right')
+        self.pause_button=ttk.Button(actions,text='Pause hotkeys',command=self.pause); self.pause_button.pack(side='right',padx=(0,6))
         right=ttk.Frame(grid,style='Panel.TFrame',padding=12); right.grid(row=0,column=1,sticky='nsew')
         ttk.Label(right,text='Destinations & shortcuts',style='Section.TLabel').pack(anchor='w')
         ttk.Label(right,text='Choose any number of destination folders.',style='PanelMuted.TLabel',wraplength=280).pack(anchor='w',pady=(3,8))
@@ -347,6 +349,53 @@ class ImageDesk(tk.Tk):
         self.sort_active=not self.sort_active
         self.pause_button.configure(text='Pause hotkeys' if self.sort_active else 'Resume hotkeys'); self.bottom_status.set('Sorting hotkeys active' if self.sort_active else 'Sorting hotkeys paused')
         if self.sort_active:self.canvas.focus_set()
+    def _active_canvas(self):
+        return self.fullscreen_canvas if self.fullscreen_canvas is not None else self.canvas
+
+    def enter_fullscreen(self):
+        """Use the same session and hotkeys, with a photo-only overlay on the root."""
+        if self.busy or self.page != 'sort' or self.fullscreen_canvas is not None:
+            return
+        if self.session is None:
+            self.start_sort()
+        if self.session is None:
+            return
+        self.sort_active = True
+        self.held_keys.clear()
+        self.pause_button.configure(text='Pause hotkeys')
+        self.fullscreen_canvas = tk.Canvas(self, bg='black', highlightthickness=0,
+                                           takefocus=True, cursor='none')
+        canvas = self.fullscreen_canvas
+        canvas.bind('<Configure>', self._resize)
+        canvas.bind('<Button-1>', lambda e: canvas.focus_set())
+        canvas.bind('<Tab>', lambda e: 'break')
+        canvas.bind('<Shift-Tab>', lambda e: 'break')
+        canvas.bind('<FocusOut>', lambda e: self.held_keys.clear(), add='+')
+        canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        tk.Misc.tkraise(canvas)
+        self._pre_fullscreen_state = self.state()
+        self.attributes('-fullscreen', True)
+        canvas.focus_set()
+        self.after_idle(self._draw_preview)
+        self.bottom_status.set('Fullscreen sorting active — Escape to return')
+
+    def exit_fullscreen(self):
+        if self.fullscreen_canvas is None:
+            return
+        canvas = self.fullscreen_canvas
+        self.fullscreen_canvas = None
+        canvas.destroy()
+        self.attributes('-fullscreen', False)
+        if self._pre_fullscreen_state == 'zoomed':
+            self.state('zoomed')
+        # Back in setup, require deliberate resume before destructive hotkeys.
+        self.sort_active = False
+        self.held_keys.clear()
+        self.pause_button.configure(text='Resume hotkeys')
+        self.bottom_status.set('Sorting paused — resume or enter full screen again')
+        self.canvas.focus_set()
+        self.after_idle(self._draw_preview)
+
     def _clear_preview(self):
         if self.current_image is not None:self.current_image.close()
         self.current_image=None; self.photo=None; self.file_label.configure(text='No image selected'); self.file_detail.configure(text='Start a sorting session to preview images.'); self.sort_count.set('No active session'); self.start_button.configure(text='Start sorting'); self._draw_preview()
@@ -359,41 +408,58 @@ class ImageDesk(tk.Tk):
             self.file_label.configure(text='Sorting complete'); self.file_detail.configure(text='All images reviewed. Undo is still available.'); self._draw_preview();return
         self.file_label.configure(text=path.name)
         try:
-            im=open_image(path); w,h=im.size; im.thumbnail((2400,2400),Image.Resampling.LANCZOS); self.current_image=im; self.file_detail.configure(text=f'{w:,} × {h:,} pixels  •  {path.stat().st_size/1024/1024:.2f} MB  •  {session.index+1} / {len(session.files)}')
+            im=open_image(path); w,h=im.size; self.current_image=im; self.file_detail.configure(text=f'{w:,} × {h:,} pixels  •  {path.stat().st_size/1024/1024:.2f} MB  •  {session.index+1} / {len(session.files)}')
         except Exception as e:self.file_detail.configure(text=f'Preview unavailable: {e}')
         self._draw_preview()
     def _resize(self,event):
         if self.resize_job is not None:self.after_cancel(self.resize_job)
         self.resize_job=self.after(80,self._draw_preview)
     def _draw_preview(self):
-        self.resize_job=None; self.canvas.delete('all'); w=max(1,self.canvas.winfo_width()); h=max(1,self.canvas.winfo_height())
+        if self.resize_job is not None:
+            self.after_cancel(self.resize_job)
+            self.resize_job=None
+        canvas=self._active_canvas(); canvas.delete('all')
+        w=max(1,canvas.winfo_width()); h=max(1,canvas.winfo_height())
+        fullscreen=self.fullscreen_canvas is not None
         if self.current_image is None:
+            self.photo=None
             text='Session complete' if self.session and not self.session.current else ('Preview unavailable' if self.session else 'IMAGE PREVIEW')
-            self.canvas.create_text(w/2,h/2,text=text,fill='#a8bac9',font=('Segoe UI',15)); return
-        im=self.current_image.copy(); im.thumbnail((max(1,w-12),max(1,h-12)),Image.Resampling.LANCZOS)
-        self.photo=ImageTk.PhotoImage(im); im.close(); self.canvas.create_image(w/2,h/2,image=self.photo,anchor='center')
+            if fullscreen: text += '\nEsc to return · Backspace to undo'
+            canvas.create_text(w/2,h/2,text=text,fill='#a8bac9',font=('Segoe UI',15),justify='center'); return
+        # Fit the complete oriented image; fullscreen may upscale smaller photos.
+        padding=0 if fullscreen else 12
+        iw,ih=self.current_image.size
+        scale=min(max(1,w-padding)/iw,max(1,h-padding)/ih)
+        if not fullscreen: scale=min(1,scale)
+        size=(max(1,round(iw*scale)),max(1,round(ih*scale)))
+        with self.current_image.resize(size,Image.Resampling.LANCZOS) as im:
+            self.photo=ImageTk.PhotoImage(im,master=canvas)
+        canvas.create_image(w/2,h/2,image=self.photo,anchor='center')
     def _sort_to(self,m):
         if not self.session or self.session.current is None:return
-        if not m['folder']: messagebox.showinfo('Destination','Assign a folder to this shortcut first.',parent=self);return
+        if not m['folder']: messagebox.showinfo('Destination','Assign a folder to this shortcut first.',parent=self);self._active_canvas().focus_set();return
         # Do not silently continue a session after the shared source field was edited.
-        if Path(self.source.get()).resolve()!=self.session.files[0].parent.resolve(): messagebox.showwarning('Source changed','Refresh the source folder and restart the session.',parent=self);return
+        if Path(self.source.get()).resolve()!=self.session.files[0].parent.resolve(): messagebox.showwarning('Source changed','Refresh the source folder and restart the session.',parent=self);self._active_canvas().focus_set();return
         try:
-            target=self.session.sort(Path(m['folder']),self.sort_mode.get()); self.bottom_status.set(f'{self.sort_mode.get().capitalize()} → {target.name}  |  {target.parent.name}'); self._load_preview(); self.update_source_info(); self.canvas.focus_set()
-        except Exception as e:messagebox.showerror('Sort failed',str(e),parent=self)
+            target=self.session.sort(Path(m['folder']),self.sort_mode.get()); self.bottom_status.set(f'{self.sort_mode.get().capitalize()} → {target.name}  |  {target.parent.name}'); self._load_preview(); self.update_source_info(); self._active_canvas().focus_set()
+        except Exception as e:messagebox.showerror('Sort failed',str(e),parent=self);self._active_canvas().focus_set()
     def sort_selected(self):
         i=self._selected_index()
         if i is not None:self._sort_to(self.mappings[i])
     def skip(self):
-        if self.session and self.session.current:self.session.skip(); self._load_preview(); self.canvas.focus_set(); self.bottom_status.set('Skipped — original left in place')
+        if self.session and self.session.current:self.session.skip(); self._load_preview(); self._active_canvas().focus_set(); self.bottom_status.set('Skipped — original left in place')
     def undo(self):
         if not self.session or not self.session.history:return
         try:
-            action=self.session.undo(); self._load_preview(); self.update_source_info(); self.bottom_status.set(f'Undid {action.mode}: {action.source.name}'); self.canvas.focus_set()
-        except Exception as e:messagebox.showerror('Undo failed',str(e),parent=self)
+            action=self.session.undo(); self._load_preview(); self.update_source_info(); self.bottom_status.set(f'Undid {action.mode}: {action.source.name}'); self._active_canvas().focus_set()
+        except Exception as e:messagebox.showerror('Undo failed',str(e),parent=self);self._active_canvas().focus_set()
     def _hotkey(self,event):
-        if self.page!='sort' or not self.session or not self.sort_active or self.busy:return
+        if self.page!='sort' or not self.session or self.busy:return
         # Never sort while typing, selecting destinations, or using a dialog.
-        if self.focus_get()!=self.canvas:return
+        if self.focus_get()!=self._active_canvas():return
+        if self.fullscreen_canvas is not None and event.keysym.lower()=='escape':
+            self.exit_fullscreen();return 'break'
+        if not self.sort_active:return
         if event.state & (0x4 | 0x8 | 0x20000):return
         key=event.keysym.lower()
         if key in self.held_keys:return 'break'

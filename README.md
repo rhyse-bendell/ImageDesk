@@ -43,9 +43,15 @@ Supported input extensions: HEIC, HEIF, JPEG/JPG, PNG, WebP, BMP, TIFF/TIF and G
 | A–Z, 0–9, F1–F12 | Additional assignable keys |
 | Space | Skip without changing the file |
 | Backspace | Undo the last move, copy or skip |
-| Esc | Pause shortcuts; use the Resume/Focus button to reactivate |
+| Esc | Exit full screen, or pause shortcuts in the setup view |
 
 Undo is deliberately session-local. It refuses to overwrite a newly created original or undo an externally modified destination. A refresh/restart or application exit clears the undo history. For important originals, start with copy mode. Sorting works with a snapshot of top-level files sorted by filename. Restart to include files added later. Conversion and sorting run in separate workspaces; conversion outputs are not automatically selected as the sorting source. Settings are stored in `%LOCALAPPDATA%\ImageDesk\settings.json`.
+
+### Full screen photo sorting
+
+After choosing the source and destination shortcuts, click **Full screen** below the preview. You can do this before starting a session or while sorting. The photo fills the available screen, centered on black, with the complete image visible (no cropping or stretching). Smaller photos are enlarged in full screen; high-resolution photos are no longer limited to a 2,400-pixel preview. The toolbar, cursor, and setup controls are hidden.
+
+Use the same destination hotkeys, Space to skip, and Backspace to undo. Press Escape to return to setup. Your current photo, sorting position, and undo history are preserved. Hotkeys pause on return to setup for safety; enter full screen again or resume hotkeys to continue. F11 remains available as a custom destination shortcut.
 
 ## Build a standalone Windows executable
 
@@ -57,8 +63,8 @@ Double-click `build_windows.bat` on Windows. PyInstaller will produce `dist\Imag
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-`imagedesk/core.py` implements conversion and file operations; `imagedesk/gui.py` implements the Tkinter interface. GitHub Actions includes a Windows test matrix. The automated HEIC test requires pillow-heif and is skipped when that dependency is unavailable.
+`imagedesk/core.py` implements conversion and file operations; `imagedesk/gui.py` implements the Tkinter interface. GitHub Actions includes a Windows test matrix. The automated HEIC test requires pillow-heif and is skipped when that dependency is unavailable. The fullscreen GUI regression test requires a Tk display; it is skipped when a display is unavailable.
 
 ## Status
 
-Initial release 0.1.0. Developed and smoke-tested on Linux with a virtual Tk display; Windows-specific launcher and native HEIC support require validation on Windows. Never run concurrent conversion jobs against the same output manifest. Do not edit or move source/destination files in another program during a sorting action. No automatic deletion of converted originals.
+Version 0.1.1 adds full screen photo sorting. Developed and smoke-tested on Linux with a virtual Tk display; Windows-specific launcher and native HEIC support require validation on Windows. Never run concurrent conversion jobs against the same output manifest. Do not edit or move source/destination files in another program during a sorting action. No automatic deletion of converted originals.
