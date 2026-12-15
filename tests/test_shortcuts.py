@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imagedesk.shortcuts import MappingDialog, canonical_key, validate_mapping
+from imagedesk.shortcuts import MappingDialog, canonical_key, validate_mapping, shortcut_modified
 
 
 class ShortcutValidationTests(unittest.TestCase):
@@ -15,6 +15,14 @@ class ShortcutValidationTests(unittest.TestCase):
         for key in ('space', 'BackSpace', 'Escape', 'Tab', 'Return', 'Ctrl+a', 'F13'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 canonical_key(key)
+
+    def test_platform_modifier_flags(self):
+        for state in (0, 0x8, 0x2, 0x20, 0x40000, 0x8 | 0x2 | 0x20):
+            self.assertFalse(shortcut_modified(state, 'win32'), hex(state))
+        for state in (0x4, 0x20000, 0x8 | 0x4, 0x8 | 0x20000):
+            self.assertTrue(shortcut_modified(state, 'win32'), hex(state))
+        self.assertTrue(shortcut_modified(0x8, 'x11'))
+        self.assertFalse(shortcut_modified(0x10, 'x11'))
 
     def test_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -58,13 +66,32 @@ class ShortcutDialogTests(unittest.TestCase):
 
     def test_direct_key_capture_and_duplicate_guard(self):
         d = self.dialog()
-        d.capture.focus_force(); self.app.update()
+        d._arm_capture(); self.app.update()
+        self.assertIs(self.app.focus_get(), d.capture)
         for key, expected in [('Up', 'up'), ('Right', 'up'), ('Down', 'down'), ('space', 'down'), ('F12', 'f12')]:
             d.capture.event_generate('<KeyPress>', keysym=key)
             self.app.update()
             self.assertEqual(d.key, expected)
         d._save()
         self.assertEqual(d.result, {'key': 'f12', 'folder': str(self.old.resolve())})
+
+    def test_windows_numlock_capture_and_dropdown(self):
+        d = self.dialog()
+        d.windowing_system = 'win32'
+        d._arm_capture(); self.app.update()
+        d.capture.event_generate('<KeyPress>', keysym='Up', state=0x8)
+        self.app.update()
+        self.assertEqual(d.key, 'up')
+        d.capture.event_generate('<KeyPress>', keysym='Down', state=0x8 | 0x20000)
+        self.app.update()
+        self.assertEqual(d.key, 'up')
+        self.assertNotIn('Right →', d.key_picker['values'])
+        d.key_picker.set('↓ Down')
+        d.key_picker.event_generate('<<ComboboxSelected>>')
+        self.app.update()
+        self.assertEqual(d.key, 'down')
+        d._save()
+        self.assertEqual(d.result['key'], 'down')
 
     def test_cancel_does_not_return_mapping(self):
         d = self.dialog(); d.folder.set(str(self.new)); d.destroy()

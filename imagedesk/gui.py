@@ -11,7 +11,7 @@ from PIL import Image, ImageTk
 from . import __version__
 from .core import (HEIF_AVAILABLE, QUALITY_PRESETS, SortSession, atomic_json,
                    batch_convert, verify_batch, scan_images, open_image)
-from .shortcuts import MappingDialog, canonical_key, pretty_key, validate_mapping, MODIFIER_MASK
+from .shortcuts import MappingDialog, canonical_key, pretty_key, validate_mapping, shortcut_modified
 
 BG = '#f3f5f8'; PANEL = '#ffffff'; INK = '#182638'; MUTED = '#5c6b7c'; ACCENT = '#176b75'; DARK = '#172b3c'
 SETTINGS = Path(os.getenv('LOCALAPPDATA', str(Path.home() / '.config'))) / 'ImageDesk' / 'settings.json'
@@ -465,7 +465,7 @@ class ImageDesk(tk.Tk):
         if self.fullscreen_canvas is not None and event.keysym.lower()=='escape':
             self.exit_fullscreen();return 'break'
         if not self.sort_active:return
-        if event.state & MODIFIER_MASK:return
+        if shortcut_modified(event.state, self.tk.call('tk', 'windowingsystem')):return
         key=event.keysym.lower()
         if key in self.held_keys:return 'break'
         self.held_keys.add(key)

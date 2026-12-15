@@ -6,7 +6,17 @@ from tkinter import ttk, filedialog
 
 RESERVED = {'space', 'backspace', 'escape', 'tab', 'return', 'kp_enter'}
 ARROWS = {'left', 'right', 'up', 'down'}
-MODIFIER_MASK = 0x4 | 0x8 | 0x20000
+ASSIGNABLE_KEYS = ('left', 'right', 'up', 'down', *'abcdefghijklmnopqrstuvwxyz0123456789',
+                   *(f'f{i}' for i in range(1, 13)))
+
+
+def shortcut_modified(state: int, windowing_system: str) -> bool:
+    # Tk on Win32 reports Num Lock as Mod1 (0x8), not Alt.
+    # Win32 Alt is 0x20000; X11 Alt is normally Mod1.
+    mask = 0x4 | 0x20000
+    if windowing_system != 'win32':
+        mask |= 0x8
+    return bool(state & mask)
 
 
 def canonical_key(value: str) -> str:
@@ -51,20 +61,30 @@ class MappingDialog(tk.Toplevel):
         self.source = source
         self.other_keys = set(other_keys)
         self.key = old['key']
-        self.key_display = tk.StringVar(self, pretty_key(self.key) if self.key else 'Click here and press a key')
+        self.windowing_system = self.tk.call('tk', 'windowingsystem')
+        self.available = {pretty_key(k): k for k in ASSIGNABLE_KEYS if k not in self.other_keys or k == self.key}
+        self.key_display = tk.StringVar(self, pretty_key(self.key) if self.key else '')
+        self.capture_status = tk.StringVar(self, 'Click Capture key, or select a key from the list.')
         self.folder = tk.StringVar(self, old['folder'])
         self.error = tk.StringVar(self, '')
         body = ttk.Frame(self, padding=18)
         body.pack(fill='both', expand=True)
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text='Keyboard shortcut', font=('Segoe UI', 11, 'bold')).grid(row=0, column=0, sticky='w')
-        ttk.Label(body, text='Click the key field, then press the desired key.').grid(row=1, column=0, columnspan=2, sticky='w', pady=(3, 5))
-        self.capture = ttk.Entry(body, textvariable=self.key_display, state='readonly', takefocus=True)
-        self.capture.grid(row=2, column=0, sticky='ew')
+        ttk.Label(body, text='Select a key from the list, or capture a physical keypress.').grid(row=1, column=0, columnspan=2, sticky='w', pady=(3, 5))
+        self.key_picker = ttk.Combobox(body, textvariable=self.key_display, values=list(self.available),
+                                       state='readonly', width=20)
+        self.key_picker.grid(row=2, column=0, sticky='ew')
+        self.key_picker.bind('<<ComboboxSelected>>', self._select_key)
+        ttk.Button(body, text='Capture key', command=self._arm_capture).grid(row=2, column=1, padx=(8, 0))
+        self.capture = tk.Label(body, textvariable=self.capture_status, takefocus=True,
+                                bg='#e6ebef', fg='#182638', anchor='w', padx=8, pady=8,
+                                highlightthickness=2, highlightbackground='#e6ebef', highlightcolor='#176b75')
+        self.capture.grid(row=3, column=0, columnspan=2, sticky='ew', pady=(5, 14))
         self.capture.bind('<KeyPress>', self._capture_key)
-        self.capture.bind('<Button-1>', lambda e: self.capture.focus_set())
-        ttk.Button(body, text='Capture key', command=self.capture.focus_set).grid(row=2, column=1, padx=(8, 0))
-        ttk.Label(body, text='All four arrows, A–Z, 0–9, F1–F12.').grid(row=3, column=0, columnspan=2, sticky='w', pady=(4, 14))
+        self.capture.bind('<Button-1>', lambda e: self._arm_capture())
+        self.capture.bind('<FocusIn>', lambda e: self.capture_status.set('Listening — press the desired key now.'))
+        self.capture.bind('<FocusOut>', lambda e: self.capture_status.set('Click Capture key, or select a key from the list.'))
         ttk.Label(body, text='Destination folder', font=('Segoe UI', 11, 'bold')).grid(row=4, column=0, sticky='w')
         ttk.Label(body, text='Change the folder without changing its shortcut.').grid(row=5, column=0, columnspan=2, sticky='w', pady=(3, 5))
         self.folder_entry = ttk.Entry(body, textvariable=self.folder)
@@ -86,12 +106,25 @@ class MappingDialog(tk.Toplevel):
         self.deiconify()
         self.wait_visibility()
         self.grab_set()
-        (self.browse_button if self.key else self.capture).focus_set()
+        (self.browse_button if self.key else self.key_picker).focus_set()
+
+    def _arm_capture(self):
+        # A plain focusable surface avoids entry/combobox arrow-navigation bindings.
+        self.capture.focus_force()
+        self.capture_status.set('Listening — press the desired key now.')
+        self.error.set('')
+
+    def _select_key(self, event=None):
+        key = self.available.get(self.key_display.get())
+        if key is not None:
+            self.key = key
+            self.error.set('')
+            self.capture_status.set(f'Selected {pretty_key(key)}. Click Capture key to change it.')
 
     def _capture_key(self, event):
         if event.keysym.lower() in ('tab', 'iso_left_tab', 'escape', 'return'):
             return None  # Leave normal dialog navigation/Save/Cancel intact.
-        if event.state & MODIFIER_MASK:
+        if shortcut_modified(event.state, self.windowing_system):
             self.error.set('Use a single key without Ctrl or Alt.')
             return 'break'
         try:
@@ -103,6 +136,7 @@ class MappingDialog(tk.Toplevel):
             return 'break'
         self.key = key
         self.key_display.set(pretty_key(key))
+        self.capture_status.set(f'Captured {pretty_key(key)} — press another key or click Save.')
         self.error.set('')
         return 'break'
 
