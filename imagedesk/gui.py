@@ -6,27 +6,15 @@ import queue
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk, filedialog, messagebox, simpledialog
+from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 from . import __version__
 from .core import (HEIF_AVAILABLE, QUALITY_PRESETS, SortSession, atomic_json,
                    batch_convert, verify_batch, scan_images, open_image)
+from .shortcuts import MappingDialog, canonical_key, pretty_key, validate_mapping, MODIFIER_MASK
 
 BG = '#f3f5f8'; PANEL = '#ffffff'; INK = '#182638'; MUTED = '#5c6b7c'; ACCENT = '#176b75'; DARK = '#172b3c'
 SETTINGS = Path(os.getenv('LOCALAPPDATA', str(Path.home() / '.config'))) / 'ImageDesk' / 'settings.json'
-RESERVED = {'space', 'backspace', 'escape', 'tab', 'return', 'up', 'down', 'prior', 'next', 'home', 'end'}
-
-def canonical_key(value: str) -> str:
-    key = value.strip().lower()
-    aliases = {'left arrow':'left', 'right arrow':'right', 'arrowleft':'left', 'arrowright':'right'}
-    key = aliases.get(key, key)
-    if key in RESERVED or not (key in ('left', 'right') or (len(key) == 1 and key.isascii() and key.isalnum()) or (key.startswith('f') and key[1:].isdigit() and 1 <= int(key[1:]) <= 12)):
-        raise ValueError('Use a letter, number, Left, Right or F1–F12. Space, Backspace and Escape are reserved.')
-    return key
-
-def pretty_key(key: str) -> str:
-    return {'left':'← Left', 'right':'Right →'}.get(key, key.upper())
-
 def load_settings() -> dict:
     try:
         data = json.loads(SETTINGS.read_text(encoding='utf-8'))
@@ -285,8 +273,12 @@ class ImageDesk(tk.Tk):
         self.tree.heading('key',text='Key'); self.tree.heading('folder',text='Destination'); self.tree.column('key',width=74,stretch=False); self.tree.column('folder',width=185,stretch=True)
         scroll=ttk.Scrollbar(tf,command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); self.tree.pack(side='left',fill='both',expand=True)
         self.tree.bind('<Double-1>',lambda e:self.edit_mapping())
+        self.tree.bind('<<TreeviewSelect>>',lambda e:self._show_mapping_path())
         row=ttk.Frame(right,style='Panel.TFrame'); row.pack(fill='x',pady=(6,6))
         ttk.Button(row,text='+ Add',command=self.add_mapping).pack(side='left'); ttk.Button(row,text='Edit',command=self.edit_mapping).pack(side='left',padx=4); ttk.Button(row,text='Remove',command=self.remove_mapping).pack(side='left')
+        self.mapping_path=tk.StringVar(value='Select a destination to see its full path.')
+        ttk.Label(right,textvariable=self.mapping_path,style='PanelMuted.TLabel',wraplength=270).pack(anchor='w',pady=(0,5))
+        ttk.Button(right,text='Change folder…',command=self.change_mapping_folder).pack(fill='x',pady=(0,5))
         ttk.Button(right,text='Sort to selected destination',command=self.sort_selected).pack(fill='x',pady=(0,8))
         ttk.Separator(right).pack(fill='x',pady=(0,8))
         ttk.Label(right,text='File operation',style='Panel.TLabel').pack(anchor='w')
@@ -295,11 +287,16 @@ class ImageDesk(tk.Tk):
         self.start_button=ttk.Button(right,text='Start sorting',command=self.start_sort,style='Accent.TButton'); self.start_button.pack(fill='x',pady=(10,4))
         ttk.Button(right,text='Restart session',command=lambda:self.start_sort(restart=True)).pack(fill='x')
         ttk.Label(right,text='Existing files are never overwritten.',style='PanelMuted.TLabel',wraplength=270).pack(anchor='w',pady=(6,0))
-    def _mapping_refresh(self):
+    def _mapping_refresh(self, select=None):
         self.tree.delete(*self.tree.get_children())
         for i,m in enumerate(self.mappings):
             self.tree.insert('','end',iid=str(i),values=(pretty_key(m['key']),Path(m['folder']).name or m['folder'] if m['folder'] else '(choose folder)'))
-        self._hint()
+        if select is not None and self.tree.exists(str(select)):
+            self.tree.selection_set(str(select)); self.tree.focus(str(select)); self.tree.see(str(select))
+        self._show_mapping_path(); self._hint()
+    def _show_mapping_path(self):
+        i=self._selected_index()
+        self.mapping_path.set(self.mappings[i]['folder'] or '(choose folder)' if i is not None else 'Select a destination to see its full path.')
     def _hint(self):
         if not hasattr(self,'preview_hint'): return
         pairs=[f'{pretty_key(m["key"])}  {Path(m["folder"]).name or m["folder"]}' for m in self.mappings if m['folder']]
@@ -308,19 +305,27 @@ class ImageDesk(tk.Tk):
         selected=self.tree.selection(); return int(selected[0]) if selected else None
     def _edit_dialog(self,index=None):
         old=self.mappings[index] if index is not None else {'key':'','folder':''}
-        key=simpledialog.askstring('Destination shortcut','Press/type a letter, number, Left, Right or F1–F12:',initialvalue=old['key'],parent=self)
-        if key is None:return
-        try:
-            key=canonical_key(key)
-            if any(m['key']==key for i,m in enumerate(self.mappings) if i!=index): raise ValueError('This shortcut is already assigned.')
-        except ValueError as e: messagebox.showerror('Invalid shortcut',str(e),parent=self); return
-        folder=filedialog.askdirectory(parent=self,title=f'Choose destination for {pretty_key(key)}',initialdir=old['folder'] if old['folder'] and Path(old['folder']).is_dir() else self.source.get() or None)
+        others={m['key'] for i,m in enumerate(self.mappings) if i!=index}
+        dialog=MappingDialog(self,old,self.source.get(),others)
+        self.wait_window(dialog)
+        if dialog.result is None:return
+        if index is None:
+            index=len(self.mappings); self.mappings.append(dialog.result)
+        else:self.mappings[index]=dialog.result
+        self._mapping_refresh(select=index); self.save_settings()
+    def change_mapping_folder(self):
+        i=self._selected_index()
+        if i is None:
+            messagebox.showinfo('Change folder','Select a destination first.',parent=self);return
+        old=self.mappings[i]; current=old['folder']; source=self.source.get()
+        initial=current if current and Path(current).is_dir() else source
+        folder=filedialog.askdirectory(parent=self,title=f'Choose destination for {pretty_key(old["key"])}',initialdir=initial if initial and Path(initial).is_dir() else None,mustexist=True)
         if not folder:return
-        if self.source.get() and Path(folder).resolve()==Path(self.source.get()).resolve(): messagebox.showerror('Destination','Choose a folder different from the source.',parent=self); return
-        record={'key':key,'folder':folder}
-        if index is None:self.mappings.append(record)
-        else:self.mappings[index]=record
-        self._mapping_refresh(); self.save_settings()
+        try:
+            record=validate_mapping(old['key'],folder,source,{m['key'] for j,m in enumerate(self.mappings) if j!=i})
+        except (ValueError,OSError,RuntimeError) as exc:
+            messagebox.showerror('Destination',str(exc),parent=self);return
+        self.mappings[i]=record; self._mapping_refresh(select=i); self.save_settings()
     def add_mapping(self): self._edit_dialog()
     def edit_mapping(self):
         i=self._selected_index()
@@ -460,7 +465,7 @@ class ImageDesk(tk.Tk):
         if self.fullscreen_canvas is not None and event.keysym.lower()=='escape':
             self.exit_fullscreen();return 'break'
         if not self.sort_active:return
-        if event.state & (0x4 | 0x8 | 0x20000):return
+        if event.state & MODIFIER_MASK:return
         key=event.keysym.lower()
         if key in self.held_keys:return 'break'
         self.held_keys.add(key)

@@ -33,14 +33,14 @@ Supported input extensions: HEIC, HEIF, JPEG/JPG, PNG, WebP, BMP, TIFF/TIF and G
 ## Sort images
 
 1. Choose the source folder. Open **Sort images**.
-2. Select the default Left or Right row and click **Edit**, assign the shortcut, and browse to the destination. Use **+ Add** for more folders. Destinations can be anywhere on accessible disks, including subfolders of the source. They must already exist; the folder picker can create them.
+2. Select the default Left or Right row and click **Change folder…** to assign or change its destination without changing its key. To change a key, click **Edit** (or double-click the row), click the shortcut field or **Capture key**, and press the desired physical key. Use **Browse…** or type a folder path, then **Save**. Use **+ Add** for more mappings. The selected row displays its full destination path. Duplicate shortcuts and destinations equal to the source are rejected. Destinations must already exist and may be anywhere on accessible disks, including subfolders of the source. The folder picker can create them. Existing mappings are retained between launches.
 3. Choose **Move originals** or **Copy (keep originals)** and press **Start sorting**.
 4. With the image preview focused, press the relevant shortcut. The file is safely copied to a unique destination; move mode then removes the source only after verifying the copy. The next image appears. The selected destination can also be used with the on-screen button.
 
 | Key | Action |
 |---|---|
 | Left / Right | Default destination shortcuts (configurable) |
-| A–Z, 0–9, F1–F12 | Additional assignable keys |
+| Up / Down, A–Z, 0–9, F1–F12 | Additional assignable single-key shortcuts |
 | Space | Skip without changing the file |
 | Backspace | Undo the last move, copy or skip |
 | Esc | Exit full screen, or pause shortcuts in the setup view |
@@ -63,8 +63,8 @@ Double-click `build_windows.bat` on Windows. PyInstaller will produce `dist\Imag
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-`imagedesk/core.py` implements conversion and file operations; `imagedesk/gui.py` implements the Tkinter interface. GitHub Actions includes a Windows test matrix. The automated HEIC test requires pillow-heif and is skipped when that dependency is unavailable. The fullscreen GUI regression test requires a Tk display; it is skipped when a display is unavailable.
+`imagedesk/core.py` implements conversion and file operations; `imagedesk/gui.py` implements the Tkinter interface. GitHub Actions includes a Windows test matrix. The automated HEIC test requires pillow-heif and is skipped when that dependency is unavailable. The fullscreen and shortcut editor GUI regression tests require a Tk display; they are skipped when a display is unavailable.
 
 ## Status
 
-Version 0.1.1 adds full screen photo sorting. Developed and smoke-tested on Linux with a virtual Tk display; Windows-specific launcher and native HEIC support require validation on Windows. Never run concurrent conversion jobs against the same output manifest. Do not edit or move source/destination files in another program during a sorting action. No automatic deletion of converted originals.
+Version 0.1.2 adds direct key capture, all four arrow keys, and independent destination-folder editing. Full screen photo sorting remains available. Developed and smoke-tested on Linux with a virtual Tk display; Windows-specific launcher and native HEIC support require validation on Windows. Never run concurrent conversion jobs against the same output manifest. Do not edit or move source/destination files in another program during a sorting action. No automatic deletion of converted originals.
